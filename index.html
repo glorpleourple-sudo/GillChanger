@@ -55,12 +55,12 @@ const $=s=>document.querySelector(s);
 const EFFECTS=[
  {id:'none',name:'Normal',sub:'Your own voice',color:'#c9c4e8'},
  {id:'drill',name:'Drill',sub:'Deep, buzzing rumble',color:'#8ea2d9'},
- {id:'grinner',name:'Grinner',sub:'Creepy, eerie warble',color:'#b57dff'},
+ {id:'grinner',name:'Grinner',sub:'Deep, distorted, angry',color:'#b57dff'},
  {id:'robot',name:'Robot',sub:'Robot, really deep',color:'#9aa7b8'},
  {id:'crush',name:'Crush',sub:'Big growl',color:'#ff8a2a'},
  {id:'rot',name:'Rot',sub:'Deep, gurgly wobble',color:'#9fc24a'},
  {id:'grapple',name:'Grapple',sub:'Super deep, echo, static',color:'#2fb7a6'},
- {id:'skewer',name:'Skewer',sub:'Really deep and crackly',color:'#f2c230'},
+ {id:'skewer',name:'Skewer',sub:'Demon double, underwater',color:'#f2c230'},
  {id:'pickaxe',name:'Pickaxe',sub:'Deep metal clang, echo',color:'#c5ccd8'}
 ];
 let AC=null,bus=null,monitor=null,dest=null,analyser=null,abuf=null,stream=null,micSrc=null;
@@ -105,9 +105,14 @@ function buildChains(c){
 
   mk('none',(i,o)=>{i.connect(o)});
   mk('drill',(i,o)=>{const p=pitch(-1),t=gain(.5);osc('square',26).connect(gain(.5)).connect(t.gain);i.connect(p.input);p.output.connect(t);t.connect(gain(1.8)).connect(o)});
-  mk('grinner',(i,o)=>{const p=pitch(-.45),v=c.createDelay(.1),lp=filt('lowpass',3500);v.delayTime.value=.012;osc('sine',3).connect(gain(.007)).connect(v.delayTime);i.connect(p.input);p.output.connect(v);v.connect(lp);lp.connect(o);echo(lp,o,.22,.4,.55)});
+  mk('grinner',(i,o)=>{
+    const p=pitch(-1),d=dist(14),d2=dist(4),hp=filt('highpass',90,.7),pk=filt('peaking',1400,1.2),lp=filt('lowpass',3200,.7),t=gain(.7);
+    pk.gain.value=9;
+    osc('sawtooth',55).connect(gain(.3)).connect(t.gain);
+    i.connect(p.input);p.output.connect(gain(2.2)).connect(d);d.connect(hp);hp.connect(pk);pk.connect(d2);d2.connect(t);t.connect(lp);lp.connect(gain(.8)).connect(o);
+  });
   mk('robot',(i,o)=>{const p=pitch(-1),r=gain(0);osc('sine',48).connect(r.gain);i.connect(p.input);p.output.connect(r);r.connect(gain(2.8)).connect(o)});
-  mk('crush',(i,o)=>{const p=pitch(-1.15),d=dist(7),lp=filt('lowpass',2200);i.connect(p.input);p.output.connect(d);d.connect(lp);lp.connect(gain(.8)).connect(o)});
+  mk('crush',(i,o)=>{const p=pitch(-1.4),d=dist(7),lp=filt('lowpass',2200);i.connect(p.input);p.output.connect(d);d.connect(lp);lp.connect(gain(.8)).connect(o)});
   mk('rot',(i,o)=>{const p=pitch(-.9),v=c.createDelay(.1),lp=filt('lowpass',1500);v.delayTime.value=.012;osc('sine',9).connect(gain(.008)).connect(v.delayTime);i.connect(p.input);p.output.connect(v);v.connect(lp);lp.connect(gain(1.6)).connect(o)});
   mk('grapple',(i,o)=>{
     const p=pitch(-1.3),d=dist(2.5),lp=filt('lowpass',3200),ng=gain(0);
@@ -115,7 +120,15 @@ function buildChains(c){
     echo(lp,o,.2,.3,.5);
     p.output.connect(gain(1.4)).connect(ng.gain);noise().connect(ng);ng.connect(o);
   });
-  mk('skewer',(i,o)=>{const p=pitch(-1.2),hp=filt('highpass',140,.7),lp=filt('lowpass',3000,.7),d=dist(6);i.connect(p.input);p.output.connect(gain(1.6)).connect(hp);hp.connect(lp);lp.connect(d);d.connect(gain(.6)).connect(o)});
+  mk('skewer',(i,o)=>{
+    const main=pitch(-1.5),low=pitch(-1.9),mix=gain(1);
+    i.connect(main.input);i.connect(low.input);
+    main.output.connect(mix);low.output.connect(gain(1.3)).connect(mix);
+    const d=dist(4),v=c.createDelay(.1),lp=filt('lowpass',500,1.5),lp2=filt('lowpass',800,.7);
+    v.delayTime.value=.02;osc('sine',3.5).connect(gain(.012)).connect(v.delayTime);
+    osc('sine',.7).connect(gain(180)).connect(lp.frequency);
+    mix.connect(gain(2)).connect(d);d.connect(v);v.connect(lp);lp.connect(lp2);lp2.connect(gain(1.6)).connect(o);
+  });
   mk('pickaxe',(i,o)=>{const p=pitch(-.7),r=gain(0),m=gain(1);osc('sine',190).connect(r.gain);i.connect(p.input);p.output.connect(gain(.6)).connect(m);p.output.connect(r);r.connect(gain(1.4)).connect(m);m.connect(o);echo(m,o,.18,.35,.5)});
 }
 function setEffect(id){
