@@ -60,8 +60,8 @@ const EFFECTS=[
  {id:'crush',name:'Crush',sub:'Big growl',color:'#ff8a2a'},
  {id:'rot',name:'Rot',sub:'Deep, gurgly wobble',color:'#9fc24a'},
  {id:'grapple',name:'Grapple',sub:'Super deep, echo, static',color:'#2fb7a6'},
- {id:'skewer',name:'Skewer',sub:'Demon double, underwater',color:'#f2c230'},
- {id:'pickaxe',name:'Pickaxe',sub:'Deep metal clang, echo',color:'#c5ccd8'}
+ {id:'skewer',name:'Skewer',sub:'Demon double, wobbly',color:'#f2c230'},
+ {id:'pickaxe',name:'Pickaxe',sub:'Super deep metal clang',color:'#c5ccd8'}
 ];
 let AC=null,bus=null,monitor=null,dest=null,analyser=null,abuf=null,stream=null,micSrc=null;
 let hear=true,selected='none',running=false,rec=null,chunks=[];
@@ -124,12 +124,11 @@ function buildChains(c){
     const main=pitch(-1.5),low=pitch(-1.9),mix=gain(1);
     i.connect(main.input);i.connect(low.input);
     main.output.connect(mix);low.output.connect(gain(1.3)).connect(mix);
-    const d=dist(4),v=c.createDelay(.1),lp=filt('lowpass',500,1.5),lp2=filt('lowpass',800,.7);
+    const d=dist(4),v=c.createDelay(.1);
     v.delayTime.value=.02;osc('sine',3.5).connect(gain(.012)).connect(v.delayTime);
-    osc('sine',.7).connect(gain(180)).connect(lp.frequency);
-    mix.connect(gain(2)).connect(d);d.connect(v);v.connect(lp);lp.connect(lp2);lp2.connect(gain(1.6)).connect(o);
+    mix.connect(gain(2)).connect(d);d.connect(v);v.connect(gain(1.2)).connect(o);
   });
-  mk('pickaxe',(i,o)=>{const p=pitch(-.7),r=gain(0),m=gain(1);osc('sine',190).connect(r.gain);i.connect(p.input);p.output.connect(gain(.6)).connect(m);p.output.connect(r);r.connect(gain(1.4)).connect(m);m.connect(o);echo(m,o,.18,.35,.5)});
+  mk('pickaxe',(i,o)=>{const p=pitch(-1.6),p2=pitch(-.5),r=gain(0),m=gain(1);osc('sine',150).connect(r.gain);i.connect(p.input);p.output.connect(p2.input);p2.output.connect(gain(1.8)).connect(m);p2.output.connect(r);r.connect(gain(1.4)).connect(m);m.connect(o);echo(m,o,.18,.35,.5)});
 }
 function setEffect(id){
   selected=id;
