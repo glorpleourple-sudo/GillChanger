@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Voice Changer</title>
+<style>
+:root{--bg:#12102a;--panel:#1e1a45;--edge:#3a3380;--fg:#f4efe6;--hot:#ff7a1a;--ok:#5cf08a}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+[hidden]{display:none!important}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--fg);font:600 16px/1.4 system-ui,-apple-system,'Segoe UI',sans-serif}
+main{max-width:520px;margin:0 auto;padding:max(18px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));display:grid;gap:14px}
+h1{margin:0;font-size:28px}
+p{margin:0}
+.muted{opacity:.7;font-size:14px}
+button{font:inherit;color:var(--fg);background:var(--panel);border:2px solid var(--edge);border-radius:14px;padding:14px 10px;min-height:56px}
+#power{background:var(--hot);border-color:#ffb36b;color:#1b0d00;font-weight:800;font-size:20px}
+#power.on{background:#3a1220;border-color:#ff4d6d;color:var(--fg)}
+#fx{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+#fx button{font-weight:800;position:relative;display:flex;flex-direction:column;align-items:center;gap:2px;padding:12px 4px 16px}
+#fx button small{font-weight:600;font-size:11px;opacity:.75;line-height:1.2}
+#fx button::after{content:"";position:absolute;left:12px;right:12px;bottom:6px;height:3px;border-radius:2px;background:var(--c);opacity:.8}
+#fx button.on{border-color:var(--c);box-shadow:0 0 16px var(--c);background:#2d2670}
+.bar{height:12px;border-radius:6px;background:#2a2560;overflow:hidden}
+#lvl{height:100%;width:0;background:var(--ok)}
+.row{display:flex;gap:10px;flex-wrap:wrap}
+.row>*{flex:1 1 140px}
+#hear.on{border-color:var(--ok);box-shadow:0 0 10px var(--ok)}
+#rec.on{background:#3a1220;border-color:#ff4d6d}
+audio{width:100%}
+#msg{background:#33140d;border:2px solid var(--hot);border-radius:12px;padding:10px 12px;font-size:14px}
+a.dl{color:var(--fg)}
+</style>
+</head>
+<body>
+<main>
+  <h1>Voice Changer</h1>
+  <p class="muted">Tap Start, allow the mic, pick a monster voice and talk. Use headphones so you don't get a loud squeal.</p>
+  <div id="msg" hidden></div>
+  <button id="power" type="button">Start mic</button>
+  <div id="fx"></div>
+  <div class="bar" aria-label="Mic level"><div id="lvl"></div></div>
+  <div class="row">
+    <button id="hear" type="button">Hear myself: On</button>
+    <button id="rec" type="button" hidden>Record</button>
+  </div>
+  <div id="play" hidden>
+    <audio id="clip" controls></audio>
+    <p class="muted"><a class="dl" id="save" download="my-voice.webm">Save recording</a></p>
+  </div>
+</main>
+<script>
+'use strict';
+const $=s=>document.querySelector(s);
+const EFFECTS=[
+ {id:'none',name:'Normal',sub:'Your own voice',color:'#c9c4e8'},
+ {id:'drill',name:'Drill',sub:'Buzzy and rattling',color:'#8ea2d9'},
+ {id:'grinner',name:'Grinner',sub:'High and giggly',color:'#b57dff'},
+ {id:'robot',name:'Robot',sub:'Robot, really deep',color:'#9aa7b8'},
+ {id:'crush',name:'Crush',sub:'Big growl',color:'#ff8a2a'},
+ {id:'rot',name:'Rot',sub:'Gurgly and wobbly',color:'#9fc24a'},
+ {id:'grapple',name:'Grapple',sub:'Super deep, echo, static',color:'#2fb7a6'},
+ {id:'skewer',name:'Skewer',sub:'Thin and crackly',color:'#f2c230'},
+ {id:'pickaxe',name:'Pickaxe',sub:'Metallic clang',color:'#c5ccd8'}
+];
+let AC=null,bus=null,monitor=null,dest=null,analyser=null,abuf=null,stream=null,micSrc=null;
+let hear=true,selected='none',running=false,rec=null,chunks=[];
+const chains={},JB={};
+
+function jungleBuffers(c){
+  if(JB.c===c)return JB;
+  const sr=c.sampleRate,len=Math.floor(.1*sr),fl=Math.floor(.05*sr);
+  const mk=f=>{const b=c.createBuffer(1,len,sr),p=b.getChannelData(0);for(let i=0;i<len;i++)p[i]=f(i);return b};
+  JB.c=c;JB.down=mk(i=>i/len);JB.up=mk(i=>(len-i)/len);
+  JB.fade=mk(i=>i<fl?Math.sqrt(i/fl):i>=len-fl?Math.sqrt(1-(i-(len-fl))/fl):1);
+  return JB;
+}
+function makePitch(c){
+  const B=jungleBuffers(c),input=c.createGain(),output=c.createGain();
+  const parts=[0,1].map(()=>{
+    const delay=c.createDelay(1);delay.delayTime.value=0;
+    const mix=c.createGain();mix.gain.value=0;
+    const down=c.createBufferSource();down.buffer=B.down;down.loop=true;
+    const up=c.createBufferSource();up.buffer=B.up;up.loop=true;
+    const dg=c.createGain(),ug=c.createGain();dg.gain.value=0;ug.gain.value=0;
+    down.connect(dg);dg.connect(delay.delayTime);up.connect(ug);ug.connect(delay.delayTime);
+    const fade=c.createBufferSource();fade.buffer=B.fade;fade.loop=true;fade.connect(mix.gain);
+    input.connect(delay);delay.connect(mix);mix.connect(output);
+    return{dg,ug,down,up,fade};
+  });
+  const t=c.currentTime+.05;
+  parts.forEach((p,i)=>{const st=t+(i?.05:0);p.down.start(st);p.up.start(st);p.fade.start(st)});
+  return{input,output,set(m){const g=.05*Math.abs(m);parts.forEach(p=>{p.dg.gain.value=m<0?g:0;p.ug.gain.value=m>0?g:0})}};
+}
+function buildChains(c){
+  const gain=v=>{const n=c.createGain();n.gain.value=v;return n};
+  const osc=(type,hz)=>{const o=c.createOscillator();o.type=type;o.frequency.value=hz;o.start();return o};
+  const filt=(type,hz,q)=>{const f=c.createBiquadFilter();f.type=type;f.frequency.value=hz;if(q)f.Q.value=q;return f};
+  const dist=k=>{const s=c.createWaveShaper(),n=512,cur=new Float32Array(n);for(let i=0;i<n;i++)cur[i]=Math.tanh((i*2/n-1)*k);s.curve=cur;return s};
+  const echo=(from,to,time,fb,wet)=>{const d=c.createDelay(2),f=gain(fb),w=gain(wet);d.delayTime.value=time;from.connect(d);d.connect(f);f.connect(d);d.connect(w);w.connect(to)};
+  const pitch=m=>{const p=makePitch(c);p.set(m);return p};
+  const mk=(id,wire)=>{const inp=gain(1),out=gain(0);wire(inp,out);out.connect(bus);chains[id]={inp,out}};
+
+  const noise=()=>{const len=c.sampleRate*2,b=c.createBuffer(1,len,c.sampleRate),d=b.getChannelData(0);for(let i=0;i<len;i++)d[i]=Math.random()*2-1;const s=c.createBufferSource();s.buffer=b;s.loop=true;s.start();const hp=filt('highpass',2500,.7);s.connect(hp);return hp};
+
+  mk('none',(i,o)=>{i.connect(o)});
+  mk('drill',(i,o)=>{const p=pitch(-.5),t=gain(.5);osc('square',28).connect(gain(.5)).connect(t.gain);i.connect(p.input);p.output.connect(t);t.connect(gain(1.5)).connect(o)});
+  mk('grinner',(i,o)=>{const p=pitch(1.2),v=c.createDelay(.1);v.delayTime.value=.01;osc('sine',7).connect(gain(.004)).connect(v.delayTime);i.connect(p.input);p.output.connect(v);v.connect(o)});
+  mk('robot',(i,o)=>{const p=pitch(-1),r=gain(0);osc('sine',48).connect(r.gain);i.connect(p.input);p.output.connect(r);r.connect(gain(2.8)).connect(o)});
+  mk('crush',(i,o)=>{const p=pitch(-1.15),d=dist(7),lp=filt('lowpass',2200);i.connect(p.input);p.output.connect(d);d.connect(lp);lp.connect(gain(.8)).connect(o)});
+  mk('rot',(i,o)=>{const p=pitch(-.45),v=c.createDelay(.1),lp=filt('lowpass',1800);v.delayTime.value=.012;osc('sine',9).connect(gain(.007)).connect(v.delayTime);i.connect(p.input);p.output.connect(v);v.connect(lp);lp.connect(gain(1.4)).connect(o)});
+  mk('grapple',(i,o)=>{
+    const p=pitch(-1.3),d=dist(2.5),lp=filt('lowpass',3200),ng=gain(0);
+    i.connect(p.input);p.output.connect(gain(1.7)).connect(d);d.connect(lp);lp.connect(o);
+    echo(lp,o,.2,.3,.5);
+    p.output.connect(gain(1.4)).connect(ng.gain);noise().connect(ng);ng.connect(o);
+  });
+  mk('skewer',(i,o)=>{const p=pitch(.35),hp=filt('highpass',600,.7),lp=filt('lowpass',3200,.7),d=dist(6);i.connect(p.input);p.output.connect(hp);hp.connect(lp);lp.connect(d);d.connect(gain(.6)).connect(o)});
+  mk('pickaxe',(i,o)=>{const p=pitch(-.2),r=gain(0);osc('sine',190).connect(r.gain);i.connect(p.input);p.output.connect(gain(.6)).connect(o);p.output.connect(r);r.connect(gain(1.4)).connect(o)});
+}
+function setEffect(id){
+  selected=id;
+  document.querySelectorAll('#fx button').forEach(b=>b.classList.toggle('on',b.dataset.fx===id));
+  if(AC)for(const[k,ch]of Object.entries(chains))ch.out.gain.setTargetAtTime(k===id?1:0,AC.currentTime,.01);
+}
+function msg(t){const m=$('#msg');if(t){m.textContent=t;m.hidden=false}else m.hidden=true}
+
+async function start(){
+  msg('');
+  const Ctor=window.AudioContext||window.webkitAudioContext;
+  if(!Ctor){msg('This browser has no audio support.');return}
+  if(!AC){
+    AC=new Ctor();
+    bus=AC.createGain();monitor=AC.createGain();monitor.gain.value=hear?1:0;
+    dest=AC.createMediaStreamDestination();
+    bus.connect(monitor);monitor.connect(AC.destination);bus.connect(dest);
+    buildChains(AC);setEffect(selected);
+  }
+  try{await AC.resume()}catch(e){}
+  try{
+    if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia)throw new Error('nomic');
+    stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}});
+  }catch(e){
+    msg(e&&e.message==='nomic'?'The mic needs a secure page. Open this file from your device.':'Mic is blocked. Allow it in your browser settings and try again.');
+    return;
+  }
+  micSrc=AC.createMediaStreamSource(stream);
+  analyser=AC.createAnalyser();analyser.fftSize=1024;abuf=new Float32Array(1024);
+  micSrc.connect(analyser);
+  Object.values(chains).forEach(ch=>micSrc.connect(ch.inp));
+  running=true;
+  $('#power').textContent='Stop mic';$('#power').classList.add('on');
+  $('#rec').hidden=typeof MediaRecorder==='undefined';
+  meter();
+}
+function stop(){
+  running=false;
+  if(rec&&rec.state==='recording')rec.stop();
+  if(micSrc){try{micSrc.disconnect()}catch(e){}micSrc=null}
+  if(stream){stream.getTracks().forEach(t=>t.stop());stream=null}
+  $('#power').textContent='Start mic';$('#power').classList.remove('on');
+  $('#lvl').style.width='0';$('#rec').hidden=true;
+}
+function meter(){
+  if(!running)return;
+  analyser.getFloatTimeDomainData(abuf);
+  let s=0;for(let i=0;i<abuf.length;i++)s+=abuf[i]*abuf[i];
+  $('#lvl').style.width=Math.min(100,Math.sqrt(s/abuf.length)/.25*100)+'%';
+  requestAnimationFrame(meter);
+}
+
+EFFECTS.forEach(e=>{
+  const b=document.createElement('button');
+  b.type='button';b.dataset.fx=e.id;b.style.setProperty('--c',e.color);
+  const n=document.createElement('b');n.textContent=e.name;
+  const s=document.createElement('small');s.textContent=e.sub;
+  b.append(n,s);
+  b.addEventListener('click',()=>setEffect(e.id));
+  $('#fx').append(b);
+});
+setEffect('none');
+
+$('#power').addEventListener('click',()=>{running?stop():start()});
+$('#hear').addEventListener('click',e=>{
+  hear=!hear;e.currentTarget.classList.toggle('on',hear);
+  e.currentTarget.textContent='Hear myself: '+(hear?'On':'Off');
+  if(monitor)monitor.gain.setTargetAtTime(hear?1:0,AC.currentTime,.02);
+});
+$('#hear').classList.add('on');
+
+$('#rec').addEventListener('click',e=>{
+  const b=e.currentTarget;
+  if(rec&&rec.state==='recording'){rec.stop();return}
+  chunks=[];
+  try{rec=new MediaRecorder(dest.stream)}catch(err){msg('Recording is not supported in this browser.');return}
+  rec.ondataavailable=ev=>{if(ev.data.size)chunks.push(ev.data)};
+  rec.onstop=()=>{
+    b.textContent='Record';b.classList.remove('on');
+    const blob=new Blob(chunks,{type:rec.mimeType||'audio/webm'});
+    const url=URL.createObjectURL(blob);
+    $('#clip').src=url;$('#save').href=url;
+    $('#save').download='my-voice.'+((rec.mimeType||'').includes('mp4')?'m4a':'webm');
+    $('#play').hidden=false;
+  };
+  rec.start();b.textContent='Stop recording';b.classList.add('on');
+});
+</script>
+</body>
+</html>
